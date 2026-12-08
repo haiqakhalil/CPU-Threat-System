@@ -1,0 +1,15 @@
+# Visual Studio build output
+.vs/
+Debug/
+Release/
+x64/
+*.obj
+*.exe
+*.ilk
+*.pdb
+*.lst
+*.user
+*.log
+
+bin/
+all_in_one.asm

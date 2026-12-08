@@ -1,0 +1,98 @@
+=====================================================================
+CONVENTIONS.txt - team contract (agree on Day 1, then do not change
+without telling your teammate)
+=====================================================================
+
+1. GENERAL RULES
+   - Parameters are passed in REGISTERS (never on the stack).
+   - Every procedure preserves every register it modifies, using USES,
+     EXCEPT the registers that are documented as outputs below.
+   - CPU flags are NOT preserved across a CALL.
+   - Every .asm file starts with:
+         INCLUDE Irvine32.inc
+         INCLUDE shared.inc
+   - A new shared procedure or variable is added to shared.inc
+     (PROTO / EXTERNDEF), never declared by hand in another file.
+   - Modules RECORD what happened (shared variables); ThreatDetect
+     READS those records and decides. Modules never raise alerts.
+
+2. PROCEDURE CONTRACTS
+   Owner  Procedure        Receives                    Returns
+   -----  ---------------  --------------------------  ----------------------------
+   A      InitCPU          -                           registers, PC, counter, flags,
+                                                       vLastOpcode, vLastError = 0
+   A      ShowStatus       -                           prints CPU state
+   A      ReadReg          ECX = register index        EAX = value
+   A      WriteReg         ECX = index, EAX = value    -
+   A      AluAdd/AluSub/   EAX = operand 1,            EAX = result;
+          AluAnd/AluOr/    EBX = operand 2             vZF, vCF, vSF updated
+          AluXor
+   A      AluMul           EAX, EBX                    EAX = low 32 bits,
+                                                       EDX = high 32 bits; flags
+   A      AluDiv           EAX = dividend,             EAX = quotient, EDX = remainder.
+                           EBX = divisor               If EBX = 0: DIV is NOT executed,
+                                                       vLastError = THREAT_DIV_ZERO,
+                                                       EAX unchanged
+   A      AluCmp           EAX, EBX                    flags only; EAX unchanged
+   A      RunProgram       ESI = address of first      EAX = 0 finished normally,
+                           instruction record          1 = stopped by a threat
+   A      StepInstruction  ESI = address of first      EAX = 0 keep going,
+                           instruction record          1 = stop (HLT or threat)
+   B      MemInit          -                           memory, vMemInvalid,
+                                                       vLastAddr = 0
+   B      MemRead          EDX = address               EAX = value;
+                                                       vMemInvalid = 1 if bad address
+                                                       (EAX = 0, memory untouched)
+   B      MemWrite         EDX = address, EAX = value  vMemInvalid = 1 if bad address
+                                                       (nothing written)
+   B      MemDump          ESI = first address,        prints the range
+                           ECX = number of cells
+   B      LogThreat        EAX = THREAT_* type,        entry appended; vThreatCount and
+                           EBX = SEV_* severity        vHighestSev updated
+   B      ThreatDetect     - (reads shared variables)  EAX = 1 stop simulation, 0 continue
+   B      ThreatReset      -                           log, vThreatCount, vHighestSev = 0
+   B      ShowReport       -                           prints the security report
+   B      SaveReport       -                           writes the report to a log file
+
+   Note: AluDiv, AluMul and MemRead/MemWrite use EDX. A caller that
+   needs EDX afterwards must save it itself (PUSH/POP).
+
+3. SHARED VARIABLES (all DWORD; declared in the owner's file)
+   cpu.asm (A):     vRegs[NUM_REGS], vPC, vInstrCount, vZF, vCF, vSF,
+                    vLastOpcode, vLastError
+   memory.asm (B):  vMemory[MEMORY_SIZE], vMemInvalid, vLastAddr
+   threat.asm (B):  vThreatLog, vThreatCount, vHighestSev
+   programs.asm:    program1, program1Len (more programs later)
+
+   Meaning:
+   vPC          index (not byte offset) of the next instruction record
+   vInstrCount  instructions executed since InitCPU
+   vZF/vCF/vSF  0 or 1, copied from the real flags with PUSHFD
+   vLastOpcode  opcode of the instruction just fetched
+                (ThreatDetect: opcode > OP_HLT = unknown opcode)
+   vLastError   THREAT_NONE, or a THREAT_* code set by the ALU
+                (for example THREAT_DIV_ZERO); cleared at the start of
+                each instruction by the interpreter
+   vMemInvalid  1 if the last MemRead/MemWrite had a bad address;
+                cleared at the start of each MemRead/MemWrite
+   vLastAddr    last address passed to MemRead/MemWrite
+   Threat log   MAX_THREATS entries of 3 DWORDs:
+                [instruction number, THREAT_* type, SEV_* severity]
+
+4. INSTRUCTION RECORD (programs.asm and interpreter.asm)
+   4 DWORDs = INSTR_SIZE (16) bytes:
+       +0 opcode   (FLD_OPCODE)   OP_MOV .. OP_HLT
+       +4 dest     (FLD_DEST)     register index REG_AX .. REG_DX
+       +8 source   (FLD_SRC)      immediate number OR register index
+       +12 srctype (FLD_SRCTYPE)  SRC_IMM or SRC_REG
+   Fetch address = program base + vPC * INSTR_SIZE.
+   Every program must end with an OP_HLT record.
+
+5. SEVERITY GUIDE (suggested; B owns the final rules)
+   Invalid memory access   HIGH
+   Unknown opcode          HIGH
+   Divide by zero          MEDIUM
+   Instruction limit       MEDIUM   (vInstrCount > MAX_INSTR)
+   Repeated instruction    LOW      (REPEAT_LIMIT identical records in a row)
+
+Signed off by:  Member A ____________   Member B ____________   Date ________
